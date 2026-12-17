@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShipFeedback — turn peer reviews into a shipped fix</title>
+<style>
+  :root{--bg:#0f1420;--card:#1a2233;--line:#2b3852;--tx:#eef2fa;--mut:#9db0cc;--acc:#ffb347;--ok:#4ade80}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--tx);line-height:1.5}
+  main{max-width:880px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:1.7rem;margin:.2em 0} .sub{color:var(--mut);margin-top:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0}
+  label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+  input,textarea,select{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0c111c;color:var(--tx);font:inherit}
+  button{background:var(--acc);color:#1a1206;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;margin-top:12px}
+  button.ghost{background:transparent;color:var(--tx);border:1px solid var(--line)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:.8rem;color:var(--mut)}
+  .group{border-top:1px dashed var(--line);padding:10px 0}
+  .done{color:var(--ok)} .err{color:#f87171;min-height:1.2em}
+  #timer{font-variant-numeric:tabular-nums;font-weight:700;color:var(--acc)}
+  ul{padding-left:1.2em} .small{font-size:.85rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+  <span class="pill">Merry Shipmas · Open build · no login</span>
+  <h1>ShipFeedback</h1>
+  <p class="sub">Collect structured peer feedback on your live build, group it by friction point, and turn it into a prioritized fix list with a ship log. Built for the 2/2/1 gate: give 2, get 2, ship 1 change.</p>
+
+  <section class="card" id="builder">
+    <h2>1 · Builder: create a feedback link</h2>
+    <label>Your live URL</label>
+    <input id="liveUrl" placeholder="https://your-app.example.com" value="https://example.com/demo-app">
+    <label>30-second test task for reviewers</label>
+    <input id="task" value="Open the app, finish the core action once, and note where you got stuck.">
+    <div class="row">
+      <button id="makeLink">Create feedback link</button>
+      <span class="small" id="linkOut"></span>
+    </div>
+    <p class="err" id="builderErr"></p>
+  </section>
+
+  <section class="card" id="reviewer">
+    <h2>2 · Reviewer: 45-second structured feedback</h2>
+    <p class="small">Timer: <span id="timer">45.0s</span> — use the app first, then answer. Sample data is pre-loaded below so you can try the flow in one click.</p>
+    <div class="row"><button class="ghost" id="startTimer">Start 45s timer</button></div>
+    <label>Where did you get stuck? (friction point)</label>
+    <select id="friction">
+      <option>First screen unclear</option><option>Core action hard to find</option>
+      <option>Slow or broken</option><option>Login wall</option><option>Mobile layout</option><option>Other</option>
+    </select>
+    <label>What did you expect?</label>
+    <textarea id="expected" rows="2" placeholder="I expected…"></textarea>
+    <label>What actually happened?</label>
+    <textarea id="actual" rows="2" placeholder="Instead…"></textarea>
+    <label>Severity (1 = minor, 5 = blocker)</label>
+    <input id="severity" type="number" min="1" max="5" value="3">
+    <button id="addFeedback">Submit feedback</button>
+    <p class="err" id="reviewErr"></p>
+  </section>
+
+  <section class="card" id="board">
+    <h2>3 · Fix list, grouped by friction</h2>
+    <div id="groups"></div>
+    <h3>Ship log</h3>
+    <ul id="shipLog"><li class="small">v1 shipped. Check a fix above to record v2.</li></ul>
+    <div class="row">
+      <button class="ghost" id="reset">Reset to sample data</button>
+      <span class="small" id="gate"></span>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+// --- pure logic (also exercised by test.mjs via the same rules) ---
+function groupFeedback(items){
+  const by = new Map();
+  for(const f of items){
+    if(!by.has(f.friction)) by.set(f.friction, []);
+    by.get(f.friction).push(f);
+  }
+  return [...by.entries()]
+    .map(([friction, list]) => ({friction, list,
+      score: list.reduce((s,f)=>s+f.severity,0),
+      avg: list.reduce((s,f)=>s+f.severity,0)/list.length}))
+    .sort((a,b)=>b.score-a.score);
+}
+function gateStatus(received, shipped){
+  return {received, shipped, unlocked: received>=2 && shipped>=1};
+}
+// --- state ---
+const SAMPLE = [
+  {friction:"First screen unclear", expected:"A clear start button", actual:"Three competing banners", severity:4, fixed:false},
+  {friction:"First screen unclear", expected:"Know what it does in 5s", actual:"Tagline only, no demo", severity:3, fixed:false},
+  {friction:"Mobile layout", expected:"Tap targets fit", actual:"Button clipped on small screen", severity:5, fixed:false},
+];
+let items = load();
+function load(){ try{ return JSON.parse(localStorage.getItem("shipfeedback")) || structuredClone(SAMPLE);}catch{ return structuredClone(SAMPLE);} }
+function save(){ localStorage.setItem("shipfeedback", JSON.stringify(items)); }
+const $ = id => document.getElementById(id);
+function render(){
+  const groups = groupFeedback(items);
+  $("groups").innerHTML = groups.length ? groups.map(g=>`
+    <div class="group"><strong>${g.friction}</strong>
+      <span class="pill">${g.list.length} note(s)</span>
+      <span class="pill">priority score ${g.score}</span>
+      <ul>${g.list.map(f=>`<li class="${f.fixed?'done':''}">[sev ${f.severity}] expected “${f.expected}” — actual “${f.actual}”
+        ${f.fixed?'✓ fixed':`<button class="ghost" data-fix="${items.indexOf(f)}">Mark fixed &amp; log</button>`}</li>`).join("")}</ul>
+    </div>`).join("") : "<p class='small'>No feedback yet.</p>";
+  document.querySelectorAll("[data-fix]").forEach(b=>b.onclick=()=>{
+    const f = items[+b.dataset.fix]; f.fixed = true; save();
+    const li=document.createElement("li");
+    li.textContent = `v2 shipped: fixed “${f.friction}” (${f.actual}) — ${new Date().toISOString().slice(0,10)}`;
+    $("shipLog").appendChild(li); render();
+  });
+  const g = gateStatus(items.length, items.filter(f=>f.fixed).length);
+  $("gate").textContent = `2/2/1 gate (received/shipped): ${g.received}/2 received · ${g.shipped}/1 shipped · Submit ${g.unlocked?"unlocked ✓":"locked"}`;
+}
+$("makeLink").onclick = ()=>{
+  const url = $("liveUrl").value.trim();
+  if(!/^https:\/\//.test(url)){ $("builderErr").textContent="Enter a public HTTPS URL first."; return; }
+  $("builderErr").textContent="";
+  const link = location.origin + location.pathname + "#review?app=" + encodeURIComponent(url) +
+               "&task=" + encodeURIComponent($("task").value.trim());
+  $("linkOut").textContent = link;
+  navigator.clipboard?.writeText(link);
+};
+let tick=null;
+$("startTimer").onclick = ()=>{
+  clearInterval(tick); let t=45.0; $("timer").textContent=t.toFixed(1)+"s";
+  tick=setInterval(()=>{ t=Math.max(0,t-0.1); $("timer").textContent=t.toFixed(1)+"s";
+    if(t===0) clearInterval(tick); },100);
+};
+$("addFeedback").onclick = ()=>{
+  const expected=$("expected").value.trim(), actual=$("actual").value.trim();
+  const severity=Math.min(5,Math.max(1,+$("severity").value||3));
+  if(!expected||!actual){ $("reviewErr").textContent="Fill in expected and actual — that pair is the useful part."; return; }
+  $("reviewErr").textContent="";
+  items.push({friction:$("friction").value, expected, actual, severity, fixed:false});
+  save(); render();
+  $("expected").value=""; $("actual").value="";
+};
+$("reset").onclick = ()=>{ items=structuredClone(SAMPLE); save(); render(); };
+render();
+</script>
+</body>
+</html>

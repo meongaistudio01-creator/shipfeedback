@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ShipFeedback — turn peer reviews into a shipped fix</title>
+<meta name="description" content="Collect structured peer feedback on your live build, group it by friction point, and turn it into a prioritized fix list with a ship log. No login.">
+<meta property="og:title" content="ShipFeedback">
+<meta property="og:description" content="Turn peer reviews into a shipped fix: structured feedback, grouped friction points, prioritized fix list.">
+<meta property="og:type" content="website">
 <style>
   :root{--bg:#0f1420;--card:#1a2233;--line:#2b3852;--tx:#eef2fa;--mut:#9db0cc;--acc:#ffb347;--ok:#4ade80}
   *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--tx);line-height:1.5}
@@ -36,8 +40,10 @@
     <input id="task" value="Open the app, finish the core action once, and note where you got stuck.">
     <div class="row">
       <button id="makeLink">Create feedback link</button>
+      <button class="ghost" id="copyLink" hidden>Copy link</button>
       <span class="small" id="linkOut"></span>
     </div>
+    <p class="done" id="linkConfirm" role="status" aria-live="polite"></p>
     <p class="err" id="builderErr"></p>
   </section>
 
@@ -117,14 +123,35 @@ function render(){
   const g = gateStatus(items.length, items.filter(f=>f.fixed).length);
   $("gate").textContent = `2/2/1 gate (received/shipped): ${g.received}/2 received · ${g.shipped}/1 shipped · Submit ${g.unlocked?"unlocked ✓":"locked"}`;
 }
-$("makeLink").onclick = ()=>{
+let currentLink = "";
+async function copyCurrentLink(){
+  if(!currentLink) return false;
+  try{ await navigator.clipboard.writeText(currentLink); return true; }
+  catch{ return false; }
+}
+$("makeLink").onclick = async ()=>{
   const url = $("liveUrl").value.trim();
-  if(!/^https:\/\//.test(url)){ $("builderErr").textContent="Enter a public HTTPS URL first."; return; }
+  if(!/^https:\/\//.test(url)){
+    $("builderErr").textContent="Enter a public HTTPS URL first.";
+    $("linkConfirm").textContent="";
+    return;
+  }
   $("builderErr").textContent="";
-  const link = location.origin + location.pathname + "#review?app=" + encodeURIComponent(url) +
+  currentLink = location.origin + location.pathname + "#review?app=" + encodeURIComponent(url) +
                "&task=" + encodeURIComponent($("task").value.trim());
-  $("linkOut").textContent = link;
-  navigator.clipboard?.writeText(link);
+  $("linkOut").textContent = currentLink;
+  $("copyLink").hidden = false;
+  const copied = await copyCurrentLink();
+  $("linkConfirm").textContent = copied
+    ? "✓ Feedback link created and copied — paste it anywhere to share."
+    : "✓ Feedback link created — use the Copy link button to share it.";
+  $("makeLink").textContent = "Create a new link";
+};
+$("copyLink").onclick = async ()=>{
+  const copied = await copyCurrentLink();
+  $("linkConfirm").textContent = copied
+    ? "✓ Link copied to clipboard."
+    : "Copy failed — select the link text above and copy it manually.";
 };
 let tick=null;
 $("startTimer").onclick = ()=>{
